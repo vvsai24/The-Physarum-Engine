@@ -1,84 +1,98 @@
 #include <iostream>
-#include <cstdint>
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include "Engine.hpp"
 
-// Define constant height and width for the simulation space
-const int WIDTH = 16;
-const int HEIGHT = 16;
+const int WIDTH      = 1024;
+const int HEIGHT     = 1024;
+const int NUM_AGENTS = 10000;
 
-// This function checks whether the given coordinates (x, y),
-// lie within the simulation bounds
-bool validCoordinates(int x, int y)
-{
-    return (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT);
-}
+// Agent state: position, velocity, acceleration.
+// Angular velocity (omega) is global; each agent's direction of rotation
+// is encoded in the sign of its initial velocity components.
+struct Agent {
+    float x,  y;
+    float vx, vy;
+    float ax, ay;
+};
 
-// 2D to 1D : updates the value for the flattened grid
-void setTrail(float *grid, int x, int y, float value)
-{
-    if (validCoordinates(x, y))
-    {
+void setTrail(float *grid, int x, int y, float value) {
+    if (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT) {
         grid[y * WIDTH + x] = value;
     }
 }
 
-// 2D to 1D : returns the value of trail at coordinate (x, y) if they are within
-// the bounds, otherwise returns 0.0f.
-float getTrail(const float *grid, int x, int y)
-{
-    if (validCoordinates(x, y))
-    {
-        return grid[y * WIDTH + x];
+int main() {
+    RenderEngine engine(WIDTH, HEIGHT);
+    if (!engine.init()) {
+        std::cerr << "Failed to initialize graphics engine!" << std::endl;
+        return -1;
     }
-    else
-    {
-        return 0.0f;
+
+    float* trailGrid = new float[WIDTH * HEIGHT];
+    Agent* agents    = new Agent[NUM_AGENTS];
+
+    // Random initial positions; random rotation direction (CW or CCW) per agent.
+    std::mt19937 rng(std::random_device{}());
+    std::uniform_real_distribution<float> distX(0.0f, static_cast<float>(WIDTH));
+    std::uniform_real_distribution<float> distY(0.0f, static_cast<float>(HEIGHT));
+    std::uniform_int_distribution<int>    distDir(0, 1);
+
+    const float cx       = WIDTH  * 0.5f;
+    const float cy       = HEIGHT * 0.5f;
+    const float omega    = 0.015f;          // angular speed (radians per frame)
+    const float omegaSq  = omega * omega;   // for centripetal acceleration
+
+    for (int i = 0; i < NUM_AGENTS; ++i) {
+        agents[i].x = distX(rng);
+        agents[i].y = distY(rng);
+
+        // Vector from center to agent.
+        float rx = agents[i].x - cx;
+        float ry = agents[i].y - cy;
+
+        // sign = +1 for anticlockwise, -1 for clockwise (chosen uniformly).
+        float sign = (distDir(rng) == 0) ? 1.0f : -1.0f;
+
+        // Initial velocity is perpendicular to the radius, magnitude |r| * omega.
+        // Rotating (rx, ry) by +90 deg gives (-ry, rx); the sign flips for CW.
+        agents[i].vx = -sign * omega * ry;
+        agents[i].vy =  sign * omega * rx;
+
+        // Centripetal acceleration points toward center, magnitude omega^2 * |r|.
+        agents[i].ax = -omegaSq * rx;
+        agents[i].ay = -omegaSq * ry;
     }
-}
 
-int main()
-{
-    std::cout << "Initializing Memory for Physarum Engine..." << std::endl;
+    while (!engine.shouldClose()) {
+        // Clear the trail grid for the new frame.
+        std::fill(trailGrid, trailGrid + (WIDTH * HEIGHT), 0.0f);
 
-    // The State Grid : Grid(i, j) = 0 for Air, 1 for Wall, 2 for Food
-    // The Trail Grid : Each grid point stores the floating point value
-    // of the pheromone trail.
-    uint8_t* stateGrid = new uint8_t[WIDTH * HEIGHT]();
-    float*   trailGrid = new float[WIDTH * HEIGHT]();
+        for (int i = 0; i < NUM_AGENTS; ++i) {
+            // Acceleration always points from the agent toward the center.
+            agents[i].ax = -omegaSq * (agents[i].x - cx);
+            agents[i].ay = -omegaSq * (agents[i].y - cy);
 
-    std::cout << "Memory Allocated Successfully" << std::endl;
+            // Semi-implicit (symplectic) Euler: update velocity first, then position.
+            // This is energy-conserving on harmonic motion, so orbits don't spiral out.
+            agents[i].vx += agents[i].ax;
+            agents[i].vy += agents[i].ay;
+            agents[i].x  += agents[i].vx;
+            agents[i].y  += agents[i].vy;
 
-    // Sandbox Experiment
-    // Draw a solid 8x8 square of 1.0f's centered inside the 16x16 grid.
-    // A centered 8x8 block in a 16x16 grid spans x,y in [4, 12).
-    const int SQUARE_SIZE = 8;
-    const int startX = (WIDTH  - SQUARE_SIZE) / 2;   // 4
-    const int startY = (HEIGHT - SQUARE_SIZE) / 2;   // 4
-    const int endX   = startX + SQUARE_SIZE;         // 12
-    const int endY   = startY + SQUARE_SIZE;         // 12
-
-    for (int y = startY; y < endY; ++y)
-    {
-        for (int x = startX; x < endX; ++x)
-        {
-            setTrail(trailGrid, x, y, 1.0f);
+            // Boundary handling: agents outside the grid are simply not drawn
+            // (setTrail's bounds check makes this a no-op for them).
+            int gridX = static_cast<int>(agents[i].x);
+            int gridY = static_cast<int>(agents[i].y);
+            setTrail(trailGrid, gridX, gridY, 1.0f);
         }
+
+        engine.renderFrame(trailGrid);
     }
 
-    // Verify by printing the entire 16x16 grid to the console.
-    std::cout << "Trail Grid (" << WIDTH << "x" << HEIGHT << "):" << std::endl;
-    for (int y = 0; y < HEIGHT; ++y)
-    {
-        for (int x = 0; x < WIDTH; ++x)
-        {
-            std::cout << getTrail(trailGrid, x, y) << " ";
-        }
-        std::cout << std::endl;
-    }
-
-    // Free the Heap memory to prevent leaks
-    delete[] stateGrid;
     delete[] trailGrid;
-
-    std::cout << "Memory freed. Engine shutdown." << std::endl;
+    delete[] agents;
+    engine.shutdown();
     return 0;
 }

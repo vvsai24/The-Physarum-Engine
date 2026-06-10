@@ -11,3 +11,13 @@ Makefile
 
 .vscode/
 .idea/
+
+# Asset archives (extract contents only; don't commit the zip)
+glad.zip
+
+# Video recordings — embed via GitHub web UI, not git
+*.mp4
+*.mov
+*.gif
+*.webm
+*.mkv
