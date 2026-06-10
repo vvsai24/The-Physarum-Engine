@@ -1,3 +1,12 @@
+##week 2
+
+
+
+https://github.com/user-attachments/assets/6a0d2b15-7d5b-4391-a3a0-051ece48dd2c
+
+
+
+
 # Week 1 — Physarum Engine Sandbox
 
 ## What I changed
